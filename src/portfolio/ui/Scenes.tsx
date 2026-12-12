@@ -1,9 +1,49 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import type { Milestone } from "../journey";
 import { clamp, easeInOutCubic, lerp, resolveThumb, smoothstep } from "../journey";
 import { useEngine, useFrame, useFrameSelect } from "./hooks";
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
+const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp(t), 3);
+
+function prefersReducedMotion() {
+  return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Scroll-driven 4-stage perspective card motion:
+ * A (distant) → B (approaching) → C (settled readable) → D (transitioning out).
+ */
+function cardMotion(local: number, inFrac: number, outFrac: number, reduced: boolean) {
+  if (local <= inFrac) {
+    const t = clamp(local / Math.max(1e-4, inFrac));
+    const e = easeOutCubic(t);
+    const o = smoothstep(0, 0.72, t);
+    if (reduced) return { o, scale: 1, z: 0, inward: 0, y: 0, blur: 0 };
+    return {
+      o,
+      scale: lerp(0.36, 1, e),
+      z: lerp(-420, 0, e),
+      inward: 1 - e,
+      y: lerp(22, 0, e),
+      blur: (1 - smoothstep(0, 0.65, t)) * 2.4,
+    };
+  }
+  if (local < outFrac) {
+    return { o: 1, scale: 1, z: 0, inward: 0, y: 0, blur: 0 };
+  }
+  const t = smoothstep(outFrac, 1, local);
+  const o = 1 - t;
+  if (reduced) return { o, scale: 1, z: 0, inward: 0, y: 0, blur: 0 };
+  return {
+    o,
+    scale: lerp(1, 1.1, t),
+    z: lerp(0, 75, t),
+    inward: -0.32 * t,
+    y: lerp(0, -10, t),
+    blur: t * 1.4,
+  };
+}
 
 /* ───────────────────────── chapter 01 — cinematic intro ─────────────────── */
 
@@ -259,22 +299,60 @@ function PopupBody({ ms }: { ms: Milestone }) {
 
 export function Popup() {
   const engine = useEngine();
-  const openIdx = useFrameSelect((f) => (f.popupOpen ? f.active : -1));
-  // Remember the last milestone so the panel can fade out with its content.
-  const [last, setLast] = useState(-1);
-  if (openIdx >= 0 && openIdx !== last) setLast(openIdx);
-  const idx = openIdx >= 0 ? openIdx : last;
-  const ms = idx >= 0 ? engine.milestones[idx] : null;
-  const open = openIdx >= 0;
+  const activeIdx = useFrameSelect((f) => f.active);
+  const popupOpen = useFrameSelect((f) => f.popupOpen);
+  const ms = activeIdx >= 0 ? engine.milestones[activeIdx] : null;
+  const open = activeIdx >= 0 && popupOpen;
+  const dismissed = activeIdx >= 0 && !popupOpen;
   // The panel sits opposite the 3D block it describes.
   const side = ms ? (ms.side > 0 ? "left" : "right") : "left";
 
+  const wrapRef = useRef<HTMLElement>(null);
+  const cache = useRef("");
+
+  useFrame((f) => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const m = f.active >= 0 ? engine.milestones[f.active] : null;
+    if (!m || !m.popup) {
+      if (cache.current !== "off") {
+        cache.current = "off";
+        el.style.opacity = "0";
+        el.style.visibility = "hidden";
+        el.style.pointerEvents = "none";
+        el.style.filter = "none";
+      }
+      return;
+    }
+
+    const len = Math.max(1e-4, m.end - m.start);
+    const local = clamp((f.progress - m.start) / len);
+    const inFrac = Math.min(0.36, 0.028 / len);
+    const outFrac = 1 - Math.min(0.28, 0.024 / len);
+    const cm = cardMotion(local, inFrac, outFrac, prefersReducedMotion());
+    const xPx = (m.side > 0 ? 1 : -1) * 76 * cm.inward;
+
+    const key = `${m.id}|${f.popupOpen ? 1 : 0}|${cm.o.toFixed(3)}|${cm.scale.toFixed(3)}|${cm.z.toFixed(1)}|${xPx.toFixed(1)}|${cm.y.toFixed(1)}|${cm.blur.toFixed(1)}`;
+    if (cache.current === key) return;
+    cache.current = key;
+
+    const vis = cm.o >= 0.004;
+    el.style.visibility = vis ? "visible" : "hidden";
+    el.style.opacity = cm.o.toFixed(3);
+    el.style.pointerEvents = vis && cm.o > 0.05 && f.popupOpen ? "auto" : "none";
+    el.style.setProperty("--pop-s", cm.scale.toFixed(4));
+    el.style.setProperty("--pop-z", `${cm.z.toFixed(1)}px`);
+    el.style.setProperty("--pop-x", `${xPx.toFixed(1)}px`);
+    el.style.setProperty("--pop-y", `${cm.y.toFixed(1)}px`);
+    el.style.filter = cm.blur < 0.05 ? "none" : `blur(${cm.blur.toFixed(1)}px)`;
+  });
+
   return (
     <aside
-      className={`popup ${open ? "is-open" : ""}`}
+      ref={wrapRef}
+      className={`popup ${open ? "is-open" : ""} ${dismissed ? "is-dismissed" : ""}`}
       data-side={side}
       data-kind={ms?.kind}
-      data-no-drag
       aria-hidden={!open}
       aria-label="Milestone details"
     >
@@ -327,16 +405,20 @@ export function Chart() {
   useFrame((f) => {
     if (!ch || !wrapRef.current) return;
     const local = clamp((f.progress - ch.start) / Math.max(1e-6, ch.end - ch.start));
-    const o = smoothstep(0.0, 0.02, local) * (1 - smoothstep(0.88, 1, local));
-    const draw = clamp(local / 0.6);
-    const key = `${o.toFixed(3)}|${draw.toFixed(4)}`;
+    const cm = cardMotion(local, 0.18, 0.84, prefersReducedMotion());
+    const draw = clamp((local - 0.04) / 0.56);
+    const key = `${cm.o.toFixed(3)}|${cm.scale.toFixed(3)}|${cm.z.toFixed(1)}|${cm.y.toFixed(1)}|${cm.blur.toFixed(1)}|${draw.toFixed(4)}`;
     if (cache.current === key) return;
     cache.current = key;
 
     const w = wrapRef.current;
-    w.style.opacity = o.toFixed(3);
-    w.style.visibility = o < 0.004 ? "hidden" : "visible";
-    if (o < 0.004) return;
+    w.style.opacity = cm.o.toFixed(3);
+    w.style.visibility = cm.o < 0.004 ? "hidden" : "visible";
+    if (cm.o < 0.004) return;
+    w.style.setProperty("--card-s", cm.scale.toFixed(4));
+    w.style.setProperty("--card-z", `${cm.z.toFixed(1)}px`);
+    w.style.setProperty("--card-y", `${cm.y.toFixed(1)}px`);
+    w.style.filter = cm.blur < 0.05 ? "none" : `blur(${cm.blur.toFixed(1)}px)`;
 
     const S = chart.series.length;
     const stag = 0.07;
@@ -464,18 +546,25 @@ export function Contact() {
   const { contact } = engine.cfg;
   const ch = engine.chapters.find((c) => c.id === "contact");
   const ref = useRef<HTMLElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const cache = useRef("");
 
   useFrame((f) => {
-    if (!ch || !ref.current) return;
-    const o = smoothstep(ch.start - 0.025, ch.start + 0.002, f.progress);
-    const key = o.toFixed(3);
+    if (!ch || !ref.current || !innerRef.current) return;
+    const t = smoothstep(ch.start - 0.025, ch.start + 0.003, f.progress);
+    const reduced = prefersReducedMotion();
+    const e = easeOutCubic(t);
+    const scale = reduced ? 1 : lerp(0.45, 1, e);
+    const z = reduced ? 0 : lerp(-340, 0, e);
+    const y = reduced ? 0 : lerp(20, 0, e);
+    const key = `${t.toFixed(3)}|${scale.toFixed(3)}|${z.toFixed(1)}`;
     if (cache.current === key) return;
     cache.current = key;
+
     const el = ref.current;
-    el.style.opacity = key;
-    el.style.visibility = o < 0.004 ? "hidden" : "visible";
-    el.style.transform = `translate3d(0,${((1 - o) * 26).toFixed(1)}px,0)`;
+    el.style.opacity = t.toFixed(3);
+    el.style.visibility = t < 0.004 ? "hidden" : "visible";
+    innerRef.current.style.transform = `perspective(1200px) translate3d(0,${y.toFixed(1)}px,${z.toFixed(1)}px) scale(${scale.toFixed(4)})`;
   });
 
   if (!ch) return null;
@@ -513,35 +602,37 @@ export function Contact() {
 
   return (
     <section ref={ref} className="contact" style={{ visibility: "hidden", opacity: 0 }}>
-      <div className="pop-kicker">
-        {ch.number} / {ch.name.toUpperCase()}
-      </div>
-      <h2 className="contact-title">{contact.heading}</h2>
-      <ul className="contact-list">
-        {rows.map((r) => (
-          <li key={r.label}>
-            <span className="cl-label">{r.label}</span>
-            {r.href ? (
-              <a
-                href={r.href}
-                {...(r.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                {...(r.label === "Résumé" ? { download: true } : {})}
-              >
-                {r.text} <span aria-hidden="true">↗</span>
-              </a>
-            ) : (
-              <span className="cl-empty">{r.ph}</span>
-            )}
-          </li>
-        ))}
-      </ul>
-      <div className="contact-actions">
-        <button type="button" className="btn" onClick={() => engine.replay()}>
-          ↺ Replay journey
-        </button>
-        <button type="button" className="btn btn-ghost" onClick={() => engine.goToChapter(0)}>
-          Back to intro
-        </button>
+      <div ref={innerRef} className="contact-inner">
+        <div className="pop-kicker">
+          {ch.number} / {ch.name.toUpperCase()}
+        </div>
+        <h2 className="contact-title">{contact.heading}</h2>
+        <ul className="contact-list">
+          {rows.map((r) => (
+            <li key={r.label}>
+              <span className="cl-label">{r.label}</span>
+              {r.href ? (
+                <a
+                  href={r.href}
+                  {...(r.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                  {...(r.label === "Résumé" ? { download: true } : {})}
+                >
+                  {r.text} <span aria-hidden="true">↗</span>
+                </a>
+              ) : (
+                <span className="cl-empty">{r.ph}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div className="contact-actions">
+          <button type="button" className="btn" onClick={() => engine.replay()}>
+            ↺ Replay journey
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => engine.goToChapter(0)}>
+            Back to intro
+          </button>
+        </div>
       </div>
     </section>
   );

@@ -262,20 +262,30 @@ export class Engine {
       from: this.target,
       to,
       t: 0,
-      dur: dur ?? clamp(1.2 + dist * 4.5, 1.2, 4.2),
+      dur: dur ?? clamp(1.0 + dist * 3.6, 1.0, 3.4),
     };
+  }
+
+  private chapterLanding(ch: Chapter): number {
+    if (ch.index === 0) return 0;
+    const firstMs = this.milestones.find((m) => m.chapter === ch.index);
+    if (firstMs && (firstMs.popup || firstMs.kind === "data")) {
+      const len = firstMs.end - firstMs.start;
+      return Math.min(firstMs.u, firstMs.start + Math.min(len * 0.4, 0.03));
+    }
+    return ch.start + 0.004;
   }
 
   goToChapter(i: number) {
     const ch = this.chapters[clamp(i, 0, this.chapters.length - 1)];
-    this.glideTo(ch.index === 0 ? 0 : ch.start + 0.004);
+    this.glideTo(this.chapterLanding(ch));
   }
 
   stepChapter(dir: 1 | -1) {
     const i = chapterIndexAt(this.chapters, this.target);
     const ch = this.chapters[i];
     if (dir > 0) this.goToChapter(Math.min(this.chapters.length - 1, i + 1));
-    else if (this.target - ch.start > 0.01) this.goToChapter(i);
+    else if (this.target - this.chapterLanding(ch) > 0.01) this.goToChapter(i);
     else this.goToChapter(Math.max(0, i - 1));
   }
 
@@ -1053,7 +1063,7 @@ export class Engine {
     }
 
     const prev = this.current;
-    this.current = damp(this.current, this.target, this.glide ? 6 : 4.6, dt);
+    this.current = damp(this.current, this.target, this.glide ? 7.2 : 5.6, dt);
     if (Math.abs(this.current - this.target) < 1e-5) this.current = this.target;
     const p = this.current;
     const vel = dt > 0 ? Math.abs(p - prev) / dt : 0;

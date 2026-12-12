@@ -98,18 +98,20 @@ export interface PortfolioConfig {
 
 export const PORTFOLIO_CONFIG: PortfolioConfig = {
   owner: {
-    name: "[YOUR NAME]",
-    shortName: "[YOUR NAME]",
-    role: "[YOUR ROLE]",
-    location: "[YOUR LOCATION]",
-    experience: "[YEARS]",
+    name: "Priyanshu Tiwari",
+    shortName: "Priyanshu Tiwari",
+    role: "I'm a Software Engineer",
+    location: "Kolkata",
+    experience: "3+",
   },
 
   introLines: [
-    "ARCHIVE INDEX",
+    "Hiiii...",
     "{name} — PORTFOLIO",
     "{role}",
+    "With 3+ Years of experience.",
     "LET'S EXPLORE MY WORK",
+
   ],
 
   // Progress positions are editable. Each chapter ends where the next begins.
@@ -205,15 +207,15 @@ export const PORTFOLIO_CONFIG: PortfolioConfig = {
 
   contact: {
     heading: "Let's build something together.",
-    email: "",
-    github: "",
-    linkedin: "",
+    email: "priyanshutiwari.working@gmail.com",
+    github: "https://github.com/PRIYANSHU4O4",
+    linkedin: "in/priyanshu-tiwari-90b30a2a8",
     resume: "",
   },
 
   motion: {
-    simRate: 0.0115,
-    wheelSensitivity: 0.00016,
-    touchSensitivity: 0.00075,
+    simRate: 0.014,
+    wheelSensitivity: 0.000195,
+    touchSensitivity: 0.00092,
   },
 };

@@ -179,15 +179,10 @@ export function buildMilestones(cfg: PortfolioConfig, chapters: Chapter[]): Mile
 }
 
 /**
- * Popup selection with hysteresis so the popup never flickers when progress
- * hovers around a slot boundary. Pure function of (progress, previous).
+ * Popup selection tied directly to slot boundaries so continuous scroll-driven
+ * card transitions meet cleanly at opacity 0 without skipping or stalling.
  */
-export function pickActive(p: number, prev: number, ms: Milestone[]): number {
-  const H = 0.0035;
-  if (prev >= 0) {
-    const m = ms[prev];
-    if (m && m.popup && p >= m.start - H && p < m.end + H) return prev;
-  }
+export function pickActive(p: number, _prev: number, ms: Milestone[]): number {
   for (let i = 0; i < ms.length; i++) {
     const m = ms[i];
     if (m.popup && p >= m.start && p < m.end) return i;
